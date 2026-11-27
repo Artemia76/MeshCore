@@ -71,6 +71,9 @@ static void logEvt(uint16_t evt, uint16_t status, uint8_t a = 0, uint8_t b = 0) 
 void serialBLEDumpLog(Print& out) {
   out.printf("BLE pin=%s conn=%d cccd=%u secured=%d mtu=%u\r\n", s_pin ? "on" : "off", s_conn_idx, s_cccd,
              s_secured, s_mtu);
+  // new image at this boot -> bonded phones get "Service Changed" on their next connection (platform core)
+  out.printf("image %08lx: %s\r\n", (unsigned long)gr551x_ble_image_fingerprint(),
+             gr551x_ble_image_changed() ? "new at this boot (Service Changed at the next connection of each bonded device)" : "unchanged");
   uint8_t start = (s_log_pos + LOG_SIZE - s_log_count) % LOG_SIZE;
   for (uint8_t i = 0; i < s_log_count; i++) {
     const LogEntry& e = s_log[(start + i) % LOG_SIZE];
