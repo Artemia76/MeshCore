@@ -38,6 +38,13 @@
     #define GPS_NOSKY_MAX_PERIOD_S 1800UL
 #endif
 
+// after a 2D fix, a periodic window waits for a 3D fix at most this long (from the first fix of the
+// window), then closes with the 2D fix. Indoors a 3D fix often never comes and the receiver would stay
+// on until the acquisition timeout. 0 = wait up to the acquisition timeout.
+#ifndef GPS_2D_FIX_MAX_WAIT_MS
+    #define GPS_2D_FIX_MAX_WAIT_MS 0UL
+#endif
+
 // a 2D fix does not replace a 3D fix younger than this (it is less precise)
 #ifndef GPS_3D_FIX_PREFERRED_MS
     #define GPS_3D_FIX_PREFERRED_MS 300000UL
@@ -84,6 +91,7 @@ class MicroNMEALocationProvider : public LocationProvider {
     uint32_t _gsv_count = 0;
     uint8_t _gsa_fix_mode = 0;      // fix mode from the last GSA: 1 = none, 2 = 2D, 3 = 3D
     unsigned long _gsa_ms = 0;
+    bool _gsa_seen = false;         // the receiver sends GSA: an unknown mode is then not a good fix
 
     static bool isGsa(const char* id) {   // GPGSA, GNGSA, BDGSA, ...
         const size_t n = strlen(id);
@@ -96,6 +104,7 @@ class MicroNMEALocationProvider : public LocationProvider {
         if (s != NULL && s[1] >= '1' && s[1] <= '3') {
             _gsa_fix_mode = s[1] - '0';
             _gsa_ms = millis();
+            _gsa_seen = true;
         }
     }
     static bool isGsv(const char* id) {
@@ -500,10 +509,12 @@ public:
                             _firstFixInWindow = millis();
                             fixStatsFix((uint32_t)(_firstFixInWindow - _acquisitionStarted));
                         }
-                        // after a 2D fix the GPS stays on (up to the acquisition timeout)
-                        // to give the receiver a chance to get a 3D fix
+                        // after a 2D fix the GPS stays on (up to GPS_2D_FIX_MAX_WAIT_MS, or the
+                        // acquisition timeout) to give the receiver a chance to get a 3D fix
                         const uint8_t mode = currentFixMode();
-                        if (mode == 0 || mode == 3) _goodFixInWindow = true;
+                        // unknown mode: good only from a receiver without GSA. Otherwise (e.g. the GGA
+                        // that comes before the epoch's GSA) the RMC of the same epoch decides.
+                        if (mode == 3 || (mode == 0 && !_gsa_seen)) _goodFixInWindow = true;
                         if (_acquiringPeriodically && _goodFixInWindow) {
                             // stay on until a pending time sync has been tried, even past the settle
                             // time: after a hot start the fix can come before the time is steady, and
@@ -514,6 +525,9 @@ public:
                                  (uint32_t)(millis() - _firstFixInWindow) >= GPS_FIX_SETTLE_MS)) {
                                 finishPeriodicAcquisition();
                             }
+                        } else if (_acquiringPeriodically && mode == 2 && GPS_2D_FIX_MAX_WAIT_MS > 0 && timeSyncSettled() &&
+                                   (uint32_t)(millis() - _firstFixInWindow) >= GPS_2D_FIX_MAX_WAIT_MS) {
+                            finishPeriodicAcquisition();   // no 3D fix in time: keep the 2D one
                         }
                     }
                 } else {
