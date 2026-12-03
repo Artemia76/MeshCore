@@ -45,6 +45,12 @@
     #define GPS_2D_FIX_MAX_WAIT_MS 0UL
 #endif
 
+// in periodic mode, how long a window waits (seconds of valid time) for a valid date before
+// closing without a time sync: a fix can come before the receiver's date (RMC)
+#ifndef GPS_TIME_SYNC_WAIT_S
+    #define GPS_TIME_SYNC_WAIT_S 30
+#endif
+
 // a 2D fix does not replace a 3D fix younger than this (it is less precise)
 #ifndef GPS_3D_FIX_PREFERRED_MS
     #define GPS_3D_FIX_PREFERRED_MS 300000UL
@@ -62,6 +68,7 @@ class MicroNMEALocationProvider : public LocationProvider {
     NmeaGpsDriver* _driver;
     unsigned long next_check = 0;
     long time_valid = 0;
+    bool _time_sync_tried = false;  // this window: the time sync was tried with a valid date
     unsigned long _last_time_sync = 0;
     uint32_t _gpsPeriodSeconds = 0;
     uint32_t _firstFixTimeoutSeconds = GPS_FIRST_FIX_TIMEOUT_MS / 1000UL;
@@ -168,6 +175,7 @@ class MicroNMEALocationProvider : public LocationProvider {
     void startPeriodicAcquisition() {
         nmea.clear();
         time_valid = 0;
+        _time_sync_tried = false;
         _driver->begin();
         _driver->reset();
         _acquiringPeriodically = true;
@@ -190,6 +198,7 @@ class MicroNMEALocationProvider : public LocationProvider {
         _driver->stop();
         nmea.clear();      // the parser keeps the last time as valid otherwise
         time_valid = 0;
+        _time_sync_tried = false;
         _acquiringPeriodically = false;
         if (nosky) {
             if (_noskyStreak < 255) _noskyStreak++;
@@ -239,18 +248,24 @@ class MicroNMEALocationProvider : public LocationProvider {
             (millis() - _last_time_sync) > TIME_SYNC_INTERVAL) {
             _time_sync_needed = true;
         }
-        if (_time_sync_needed && time_valid > 2 && _clock != nullptr && currentEpoch() != 0 && timeSyncAllowed()) {
-            _clock->setCurrentTime(getTimestamp());
-            _time_sync_needed = false;
-            _last_time_sync = millis();
+        if (_time_sync_needed && time_valid > 2 && _clock != nullptr && currentEpoch() != 0) {
+            _time_sync_tried = true;
+            if (timeSyncAllowed()) {
+                _clock->setCurrentTime(getTimestamp());
+                _time_sync_needed = false;
+                _last_time_sync = millis();
+            }
         }
         if (isValid()) time_valid++;
     }
 
     // the time sync has had its chance: done, not needed, or refused by GPS_GUARD.
-    // updateTime() tries it on the tick where time_valid goes from 3 to 4.
+    // updateTime() tries it once the time has been valid for 3 s AND the receiver gives a valid
+    // date (RMC). A fix can come before the date: the window then stays open for the date, at
+    // most GPS_TIME_SYNC_WAIT_S of valid time (the acquisition timeout still bounds it).
     bool timeSyncSettled() const {
-        return _clock == nullptr || !_time_sync_needed || time_valid > 3;
+        return _clock == nullptr || !_time_sync_needed || _time_sync_tried ||
+               time_valid > (long)GPS_TIME_SYNC_WAIT_S;
     }
 
     // the receiver's current date and time, or 0 if a field is out of range
@@ -284,6 +299,7 @@ public:
         if (_gpsPeriodSeconds > 0 && _driver->isActive()) {
             nmea.clear();
             time_valid = 0;
+            _time_sync_tried = false;
             _acquiringPeriodically = true;
             _acquisitionStarted = millis();
             _firstFixInWindow = 0;
@@ -303,6 +319,7 @@ public:
         _driver->stop();
         nmea.clear();
         time_valid = 0;
+        _time_sync_tried = false;
     }
 
     bool isActive() override {
