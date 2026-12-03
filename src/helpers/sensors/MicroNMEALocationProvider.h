@@ -268,10 +268,14 @@ class MicroNMEALocationProvider : public LocationProvider {
                time_valid > (long)GPS_TIME_SYNC_WAIT_S;
     }
 
-    // the receiver's current date and time, or 0 if a field is out of range
+    // the receiver's current date and time, or 0 if a field is out of range or the date is not
+    // plausible (before this build, or more than 10 years after). The AG3335 reports 2080-01-05
+    // (GPS week rollover) for up to a minute after power-on, sometimes after its first fix: taken
+    // as is, it would set the clock to 2080, which the app cannot undo (it only moves time forward).
     uint32_t currentEpoch() {
-        return GpsGuard::epochFromFields(nmea.getYear(), nmea.getMonth(), nmea.getDay(),
-                                         nmea.getHour(), nmea.getMinute(), nmea.getSecond());
+        uint32_t t = GpsGuard::epochFromFields(nmea.getYear(), nmea.getMonth(), nmea.getDay(),
+                                               nmea.getHour(), nmea.getMinute(), nmea.getSecond());
+        return (t >= GpsGuard::minEpoch() && t <= GpsGuard::maxEpoch()) ? t : 0;
     }
 
     bool timeSyncAllowed() {
