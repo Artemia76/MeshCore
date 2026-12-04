@@ -562,7 +562,13 @@ public:
             const uint32_t limit = _lastFix.valid ? GPS_PERIODIC_ACQUISITION_TIMEOUT_MS
                                                   : _firstFixTimeoutSeconds * 1000UL;
             const uint32_t elapsed = (uint32_t)(millis() - _acquisitionStarted);
-            if (limit > 0 && elapsed >= limit) {
+            // a fix in this window with the time sync still pending: stay on until it settles. A late
+            // first fix (after the periodic timeout: the limit drops to it once the fix is stored) would
+            // otherwise close the window at once, the clock unset until the next period.
+            // GPS_TIME_SYNC_WAIT_S bounds it (with a margin for a fix that comes and goes).
+            const bool syncPending = _firstFixInWindow != 0 && !timeSyncSettled() &&
+                (uint32_t)(millis() - _firstFixInWindow) < (GPS_TIME_SYNC_WAIT_S + 30) * 1000UL;
+            if (limit > 0 && elapsed >= limit && !syncPending) {
                 finishPeriodicAcquisition(GPS_NOSKY_TIMEOUT_MS > 0 && _gsvInWindow && _skyMaxInWindow == 0);
             } else if (GPS_NOSKY_TIMEOUT_MS > 0 && _gsvInWindow && _skyMaxInWindow == 0 &&
                        _firstFixInWindow == 0 && elapsed >= GPS_NOSKY_TIMEOUT_MS) {
